@@ -1,0 +1,394 @@
+DQN FOR LUDO - SYSTEM ARCHITECTURE
+==================================
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         DQN TRAINING SYSTEM                              │
+└─────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  LUDO ENVIRONMENT (ludo_env.py)                                         │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  State: [positions(16), player(1), dice(1)] → 66 dimensions       │ │
+│  │  Actions: {0, 1, 2, 3} → Select which token to move              │ │
+│  │  Rewards: Shaped rewards for learning                             │ │
+│  │  Dynamics: Deterministic given dice roll                          │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ├─ state, valid_actions
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  DQN AGENT (dqn_agent.py)                                               │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  ε-GREEDY POLICY                                                  │ │
+│  │  ┌─────────────────────────────────────────────────────────────┐ │ │
+│  │  │  Random (ε)    →  Select random valid action                │ │ │
+│  │  │  Greedy (1-ε)  →  a* = argmax Q(s,a;θ)                      │ │ │
+│  │  └─────────────────────────────────────────────────────────────┘ │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+│                                                                          │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  Q-NETWORK (dqn_network.py)                                       │ │
+│  │  ┌─────────────────────────────────────────────────────────────┐ │ │
+│  │  │  Standard DQN:                                               │ │ │
+│  │  │  Input(66) → FC(256) → ReLU → FC(256) → ReLU               │ │ │
+│  │  │           → FC(128) → ReLU → Output(4)                      │ │ │
+│  │  │                                                              │ │ │
+│  │  │  Dueling DQN:                                                │ │ │
+│  │  │  Input(66) → Shared(256) → ReLU → Shared(256) → ReLU       │ │ │
+│  │  │                              ├─→ Value Stream → V(s)         │ │ │
+│  │  │                              └─→ Advantage Stream → A(s,a)   │ │ │
+│  │  │  Q(s,a) = V(s) + A(s,a) - mean(A(s,a'))                    │ │ │
+│  │  └─────────────────────────────────────────────────────────────┘ │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+│                                                                          │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  TARGET NETWORK (θ⁻)                                             │ │
+│  │  - Fixed copy of Q-network                                        │ │
+│  │  - Updated every C steps: θ⁻ ← θ                                │ │
+│  │  - Stabilizes training                                            │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ├─ action
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  EXPERIENCE REPLAY (replay_buffer.py)                                   │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  Buffer: Stores (s, a, r, s', done, mask)                        │ │
+│  │  ┌─────────────────────────────────────────────────────────────┐ │ │
+│  │  │  Standard:    Uniform sampling                               │ │ │
+│  │  │  Prioritized: P(i) ∝ |δ_i|^α                                │ │ │
+│  │  │  Multi-step:  R_t^n = Σγ^k·r_{t+k} + γ^n·Q(s_{t+n})        │ │ │
+│  │  └─────────────────────────────────────────────────────────────┘ │ │
+│  │  Capacity: 10K - 100K transitions                                │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ├─ mini-batch
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  TRAINING LOOP (train.py)                                               │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  1. Sample mini-batch from replay buffer                         │ │
+│  │  2. Compute Q-values: Q(s,a;θ)                                   │ │
+│  │  3. Compute targets:                                             │ │
+│  │     • Standard DQN: y = r + γ·max Q(s',a';θ⁻)                  │ │
+│  │     • Double DQN:   y = r + γ·Q(s',argmax Q(s';θ);θ⁻)         │ │
+│  │  4. Compute loss: L = (y - Q(s,a;θ))²                          │ │
+│  │  5. Gradient descent: θ ← θ - α·∇L                             │ │
+│  │  6. Update target network (every C steps)                        │ │
+│  │  7. Decay epsilon: ε ← max(ε_min, ε·decay)                     │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  MONITORING & EVALUATION (utils.py, test.py)                           │
+│  ┌───────────────────────────────────────────────────────────────────┐ │
+│  │  Metrics:                                                         │ │
+│  │  • Episode rewards (moving average)                              │ │
+│  │  • Win rate vs opponents                                         │ │
+│  │  • Q-value evolution                                             │ │
+│  │  • Loss convergence                                              │ │
+│  │  • Action distribution                                           │ │
+│  │  • Episode length                                                │ │
+│  └───────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+DATA FLOW
+=========
+
+Training Episode:
+─────────────────
+
+Environment → State s
+     │
+     ↓ [state, valid_actions]
+Agent → Select action a (ε-greedy)
+     │
+     ↓ [action]
+Environment → Execute, return (s', r, done)
+     │
+     ↓ [transition]
+Replay Buffer → Store (s, a, r, s', done)
+     │
+     ↓ [mini-batch]
+Agent → Compute Q(s,a;θ)
+     │
+     ↓
+Target Network → Compute y = r + γ·max Q(s',a';θ⁻)
+     │
+     ↓ [Q-values, targets]
+Loss → L = (y - Q)²
+     │
+     ↓ [loss]
+Optimizer → θ ← θ - α·∇L
+     │
+     ↓ [updated parameters]
+Agent → Continue training
+
+
+MATHEMATICAL FLOW
+=================
+
+State → Neural Network → Q-values
+  s   →    Q(s,·;θ)   →   [Q(s,0), Q(s,1), Q(s,2), Q(s,3)]
+                                    │
+                                    ↓ [argmax with mask]
+                              Selected action a*
+                                    │
+                                    ↓ [execute in environment]
+                            Transition (s, a, r, s', done)
+                                    │
+                                    ↓ [sample from buffer]
+                              Mini-batch B
+                                    │
+                                    ↓ [forward pass]
+                        Current Q: Q(s,a;θ) for (s,a) in B
+                                    │
+                                    ↓ [target network]
+                        Target y: r + γ·max Q(s',·;θ⁻) for s' in B
+                                    │
+                                    ↓ [compute error]
+                        TD Error: δ = y - Q(s,a;θ)
+                                    │
+                                    ↓ [square and mean]
+                        Loss: L = E[δ²]
+                                    │
+                                    ↓ [backprop]
+                        Gradient: ∇L = E[δ·∇Q(s,a;θ)]
+                                    │
+                                    ↓ [optimizer step]
+                        Update: θ ← θ - α·∇L
+
+
+KEY COMPONENTS INTERACTION
+===========================
+
+┌──────────────┐         ┌──────────────┐         ┌──────────────┐
+│              │  state  │              │ action  │              │
+│  Environment │────────→│     Agent    │────────→│  Environment │
+│              │←────────│              │←────────│              │
+│  (Ludo Game) │  s',r   │   (DQN)      │  valid  │  (Ludo Game) │
+└──────────────┘         └──────────────┘         └──────────────┘
+                               │  │
+                               │  └──────────────┐
+                               │                  │
+                         store │                  │ sample
+                               │                  │
+                               ↓                  ↓
+                    ┌────────────────────────────────┐
+                    │    Replay Buffer (D)           │
+                    │  [(s,a,r,s',done), ...]        │
+                    └────────────────────────────────┘
+
+
+IMPROVEMENTS STACK
+==================
+
+Base: Standard DQN
+  ↓
+  + Experience Replay        →  Breaks correlations
+  ↓
+  + Target Network          →  Stabilizes training  
+  ↓
+  + Double DQN              →  Reduces overestimation
+  ↓
+  + Dueling Architecture    →  Better value learning
+  ↓
+  + Prioritized Replay      →  Important transitions
+  ↓
+  + Multi-step Returns      →  Faster propagation
+  ↓
+  + Noisy Networks          →  Learned exploration
+  ↓
+Result: State-of-the-art RL agent
+
+
+CONFIGURATION HIERARCHY
+=======================
+
+baseline
+  └─ Simple DQN + Experience Replay + Target Network
+
+double_dqn
+  └─ baseline + Double Q-learning
+
+dueling_dqn  
+  └─ baseline + Dueling Architecture
+
+full_improvements
+  └─ Double DQN + Dueling + Prioritized Replay
+
+multi_step
+  └─ full_improvements + N-step Returns
+
+noisy_nets
+  └─ full_improvements + Noisy Networks
+
+
+FILE DEPENDENCIES
+=================
+
+ludo_env.py (no dependencies)
+    ↓
+dqn_network.py (torch)
+    ↓
+replay_buffer.py (numpy, torch)
+    ↓
+dqn_agent.py (all above + copy)
+    ↓
+train.py (all above + utils)
+    ↓
+test.py (all above)
+    ↓
+quickstart.py (train, test, config)
+
+utils.py (matplotlib, seaborn)
+config.py (json)
+
+
+EXECUTION FLOW
+==============
+
+User Command:
+  python quickstart.py train --config full_improvements --episodes 2000
+
+    ↓
+quickstart.py loads configuration from config.py
+    ↓
+Calls train_dqn() from train.py
+    ↓
+Initializes LudoEnv from ludo_env.py
+    ↓
+Creates DQNAgent from dqn_agent.py
+    ↓
+Agent loads network from dqn_network.py
+    ↓
+Agent creates buffer from replay_buffer.py
+    ↓
+Training loop:
+  For each episode:
+    - Reset environment
+    - For each step:
+      * Get valid actions
+      * Select action (ε-greedy)
+      * Execute in environment
+      * Store in replay buffer
+      * Sample mini-batch
+      * Train network
+      * Update metrics
+    - Save checkpoint if best
+    - Log progress
+    ↓
+Save final model and metrics
+    ↓
+Generate plots using utils.py
+    ↓
+Done!
+
+
+TESTING FLOW
+============
+
+User Command:
+  python quickstart.py test --model checkpoints/best_model.pth
+
+    ↓
+quickstart.py loads test.py
+    ↓
+Creates environment and agent
+    ↓
+Loads trained model
+    ↓
+Testing loop:
+  For each episode:
+    - Reset environment
+    - For each step:
+      * Get state
+      * Select action (greedy, no ε)
+      * Execute in environment
+      * Record metrics
+    - Record win/loss
+    ↓
+Compute statistics (win rate, avg reward, etc.)
+    ↓
+Print results
+    ↓
+Done!
+
+
+MEMORY LAYOUT
+=============
+
+Training (approximate):
+  - Replay Buffer:    500 MB - 2 GB (depending on capacity)
+  - Q-Network:        10 MB - 50 MB (depending on architecture)
+  - Target Network:   10 MB - 50 MB (copy of Q-network)
+  - Gradients:        10 MB - 50 MB (during backprop)
+  - Mini-batch:       1 MB - 10 MB (temporary)
+  Total:             ~2 GB - 4 GB
+
+Inference (approximate):
+  - Q-Network:        10 MB - 50 MB
+  - State buffer:     1 MB
+  Total:             ~15 MB - 60 MB
+
+
+PERFORMANCE CHARACTERISTICS
+============================
+
+Time Complexity:
+  - Forward pass:        O(1) per state
+  - Replay buffer add:   O(1)
+  - Replay buffer sample: O(batch_size)
+  - Gradient update:     O(parameters)
+  - Episode:            O(steps × batch_size)
+
+Space Complexity:
+  - State space:        O(58^16 × 4 × 6) ≈ 10^28 (theoretical)
+  - Effective states:   O(10^6) (with generalization)
+  - Network params:     O(10^5 - 10^6)
+  - Replay buffer:      O(capacity × state_size)
+
+Convergence:
+  - Tabular Q-learning: Guaranteed (with conditions)
+  - Function approx:    Empirical (no guarantee)
+  - Practical:         1000-2000 episodes
+
+
+SCALABILITY
+===========
+
+State Space:
+  - Current: 66 dimensions
+  - Scalable to: 1000+ dimensions
+  - Limit: GPU memory for batch processing
+
+Action Space:
+  - Current: 4 discrete actions
+  - Scalable to: 100+ discrete actions
+  - Limit: Q-value computation time
+
+Buffer Size:
+  - Current: 50,000 transitions
+  - Scalable to: 10,000,000+ transitions
+  - Limit: RAM availability
+
+Network Size:
+  - Current: ~500,000 parameters
+  - Scalable to: 10,000,000+ parameters
+  - Limit: GPU memory and training time
+
+Batch Size:
+  - Current: 64 samples
+  - Scalable to: 1024+ samples
+  - Limit: GPU memory
+
+Players:
+  - Current: 2-4 players
+  - Scalable to: Any number
+  - Limit: State space growth
+
